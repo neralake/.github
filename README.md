@@ -51,6 +51,40 @@ whatever the BSR holds *now*. A red result is therefore not always the PR author
 also fires when someone else publishes a contract change. The failure message says so; keep
 that wording if you edit it, or the check gets written off as flaky.
 
+### `codegen-freshness-check` — GraphQL Types Are Current
+
+Regenerates a frontend's GraphQL types from the `@neralake/schema-*` packages pinned in its
+`package.json` and fails if the result differs from what is committed. Catches stale types,
+types generated against a running backend with a `:local` script, and hand-edited output.
+
+**Requires:** nothing of its own. The calling job must already have run `setup-node` and
+installed dependencies — this action does neither — and the workflow needs
+`CLASSIC_GITHUB_TOKEN` in `env` for `npm ci` to reach the private packages.
+
+```yaml
+- name: Check generated types are up to date
+  uses: neralake/.github/actions/codegen-freshness-check@main
+  with:
+    gen-dir: src/generated     # src/types/gql in customer-portal
+```
+
+**Inputs:**
+
+| Input | Default | Description |
+|---|---|---|
+| `gen-dir` | _(required)_ | Directory holding the generated types |
+| `generate-script` | `generate` | npm script that regenerates them |
+
+This proves committed operations are a subset of the pinned schema. The version gate proves
+the pinned schema is a subset of the deployed one. Neither alone proves a shipped query can
+be answered — keep both.
+
+It assumes codegen writes prettier-clean output, which both frontends get from
+`hooks.afterAllFileWrite: ['npm run format']` in their codegen config. A consumer without
+that hook would see formatting noise in the diff.
+
+---
+
 ### `trivy-scan` — Security Scanning
 
 Runs two Trivy filesystem scans in sequence: one for exposed secrets, one for vulnerabilities. Results are printed as a table in the job log.
