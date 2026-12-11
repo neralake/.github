@@ -1,0 +1,53 @@
+name: GQL Scehmas Codegen Freshness Check
+description: Fails if a consumer's committed GraphQL types do not match the schema packages it pins. Catches stale types, types generated against a running backend, and hand-edited output. Assumes Node and dependencies are already set up by the calling job.
+
+inputs:
+  gen-dir:
+    description: "Directory holding generated types, e.g. src/generated"
+    required: true
+  generate-script:
+    description: "npm script that regenerates types from the pinned packages"
+    required: false
+    default: "generate"
+
+runs:
+  using: composite
+  steps:
+    - name: Check generated types are up to date
+      shell: bash
+      env:
+        GEN_DIR: ${{ inputs.gen-dir }}
+        GENERATE_SCRIPT: ${{ inputs.generate-script }}
+      run: |
+        if [ ! -d "$GEN_DIR" ]; then
+          echo "::error::gen-dir '$GEN_DIR' does not exist in this repository."
+          exit 1
+        fi
+
+        npm run "$GENERATE_SCRIPT"
+
+        # git diff ignores untracked files, so a newly emitted output file would
+        # otherwise slip through as "no change".
+        git add --intent-to-add -- "$GEN_DIR"
+
+        if git diff --exit-code -- "$GEN_DIR"; then
+          echo "Committed types match the pinned schema packages."
+          exit 0
+        fi
+
+        {
+          echo "## Codegen Freshness Check"
+          echo ""
+          echo "\`$GEN_DIR\` does not match the schema packages pinned in package.json."
+          echo ""
+          echo "Run \`npm run $GENERATE_SCRIPT\` and commit the result."
+          echo ""
+          echo '```diff'
+          git diff -- "$GEN_DIR" | head -200
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+
+        echo "::error::Committed GraphQL types do not match the pinned @neralake/schema-* packages."
+        echo "::error::Most often that means they were generated against a running backend with a ':local' script."
+        echo "::error::The fix is: npm run $GENERATE_SCRIPT, then commit the result."
+        exit 1
