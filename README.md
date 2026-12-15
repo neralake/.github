@@ -51,7 +51,7 @@ whatever the BSR holds *now*. A red result is therefore not always the PR author
 also fires when someone else publishes a contract change. The failure message says so; keep
 that wording if you edit it, or the check gets written off as flaky.
 
-### `codegen-freshness-check` — GraphQL Types Are Current
+### `gql-schemas-codegen-freshness-check` — GraphQL Types Are Current
 
 Regenerates a frontend's GraphQL types from the `@neralake/schema-*` packages pinned in its
 `package.json` and fails if the result differs from what is committed. Catches stale types,
@@ -63,7 +63,7 @@ installed dependencies — this action does neither — and the workflow needs
 
 ```yaml
 - name: Check generated types are up to date
-  uses: neralake/.github/actions/codegen-freshness-check@main
+  uses: neralake/.github/actions/gql-schemas-codegen-freshness-check@main
   with:
     gen-dir: src/generated     # src/types/gql in customer-portal
 ```
@@ -82,6 +82,42 @@ be answered — keep both.
 It assumes codegen writes prettier-clean output, which both frontends get from
 `hooks.afterAllFileWrite: ['npm run format']` in their codegen config. A consumer without
 that hook would see formatting noise in the diff.
+
+---
+
+### `publish-graphql-manifests` — Publish Operation Manifests
+
+Uploads a frontend's persisted-operation manifests to its environment's manifest bucket, where
+the backends' contract gate reads them. Owns the bucket name and key layout
+(`neralake-graphql-manifests-<environment>` / `manifests/<app>/<graph>.json`) so deploy
+workflows do not repeat it.
+
+**Requires:** AWS credentials for the target environment, already configured by the calling job
+— both frontend deploys do this before they deploy. Run it **after** the deploy succeeds: a
+manifest naming operations the live frontend never received would let the gate clear a field
+removal that breaks that environment.
+
+```yaml
+- name: Publish operation manifests
+  uses: neralake/.github/actions/publish-graphql-manifests@main
+  with:
+    app: admin-portal
+    gen-dir: src/generated          # src/types/gql in customer-portal
+    environment: ${{ needs.determine-environment.outputs.environment }}
+```
+
+**Inputs:**
+
+| Input | Default | Description |
+|---|---|---|
+| `app` | _(required)_ | Frontend publishing the manifests; becomes the key prefix |
+| `gen-dir` | _(required)_ | Directory holding the generated output, one subdirectory per graph |
+| `environment` | _(required)_ | `staging` or `production`; selects the bucket |
+| `graphs` | `strategicplan user` | Space-separated graphs to publish |
+
+Every manifest is checked to exist before any is uploaded. The gate reads each graph
+independently, so a half-published set would have it comparing a new manifest against a stale
+one.
 
 ---
 
