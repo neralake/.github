@@ -1,0 +1,54 @@
+name: Publish GraphQL Manifests
+description: Uploads a frontend's persisted-operation manifests to the environment's manifest bucket, where the backends' contract gate reads them. Owns the bucket and key layout so call sites do not repeat it. Assumes AWS credentials for the target environment are already configured by the calling job.
+
+inputs:
+  app:
+    description: 'Frontend publishing the manifests, e.g. admin-portal. Becomes the key prefix.'
+    required: true
+  gen-dir:
+    description: 'Directory holding the generated output, e.g. src/generated. Each graph is a subdirectory of it.'
+    required: true
+  environment:
+    description: 'Environment just deployed to — staging or production. Selects the bucket.'
+    required: true
+  graphs:
+    description: 'Space-separated graphs to publish.'
+    required: false
+    default: 'strategicplan user'
+
+runs:
+  using: composite
+  steps:
+    - name: Publish operation manifests
+      shell: bash
+      env:
+        APP: ${{ inputs.app }}
+        GEN_DIR: ${{ inputs.gen-dir }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        GRAPHS: ${{ inputs.graphs }}
+      run: |
+        case "$ENVIRONMENT" in
+          staging | production) ;;
+          *)
+            echo "::error::environment must be staging or production, got '$ENVIRONMENT'."
+            exit 1
+            ;;
+        esac
+
+        BUCKET="neralake-graphql-manifests-$ENVIRONMENT"
+
+        # Checked up front so a half-published set is impossible: the gate reads
+        # the graphs independently and would mix a new manifest with a stale one.
+        for graph in $GRAPHS; do
+          if [ ! -f "$GEN_DIR/$graph/persisted-documents.json" ]; then
+            echo "::error::$GEN_DIR/$graph/persisted-documents.json is missing. Run the codegen script and commit the result."
+            exit 1
+          fi
+        done
+
+        for graph in $GRAPHS; do
+          aws s3 cp \
+            "$GEN_DIR/$graph/persisted-documents.json" \
+            "s3://$BUCKET/manifests/$APP/$graph.json"
+          echo "Published $APP/$graph.json to $BUCKET"
+        done

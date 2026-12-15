@@ -1,4 +1,4 @@
-name: GQL Scehmas Codegen Freshness Check
+name: GQL Schemas Codegen Freshness Check
 description: Fails if a consumer's committed GraphQL types do not match the schema packages it pins. Catches stale types, types generated against a running backend, and hand-edited output. Assumes Node and dependencies are already set up by the calling job.
 
 inputs:
