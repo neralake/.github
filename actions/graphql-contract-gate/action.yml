@@ -1,0 +1,110 @@
+name: GraphQL Contract Gate
+description: Fails if a backend's GraphQL schema rejects an operation a deployed frontend still sends. Checks the operation manifests both frontends publish on deploy, in staging and production, with graphql-inspector. Assumes Node is set up by the calling job.
+
+inputs:
+  graph:
+    description: "Graph this backend serves: user or strategicplan. Selects the manifests."
+    required: true
+  customer-schema:
+    description: "SDL customer-portal generates against."
+    required: false
+    default: "src/application/customer/customer.schema.gql"
+  admin-schema:
+    description: "SDL admin-portal generates against."
+    required: false
+    default: "src/application/admin/admin.schema.gql"
+  staging-aws-access-key-id:
+    description: "Read-only manifest credentials for staging."
+    required: false
+  staging-aws-secret-access-key:
+    description: "Read-only manifest credentials for staging."
+    required: false
+  production-aws-access-key-id:
+    description: "Read-only manifest credentials for production."
+    required: false
+  production-aws-secret-access-key:
+    description: "Read-only manifest credentials for production."
+    required: false
+  aws-region:
+    description: "Region of the manifest buckets."
+    required: false
+    default: "ca-central-1"
+  skip-if-unchanged-against:
+    description: "Base branch. When set, the gate passes without checking anything if neither schema differs from it, so PRs without secrets (Dependabot) get through."
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Check live frontend operations against the schema
+      shell: bash
+      env:
+        GRAPH: ${{ inputs.graph }}
+        CUSTOMER_SCHEMA: ${{ inputs.customer-schema }}
+        ADMIN_SCHEMA: ${{ inputs.admin-schema }}
+        BASE: ${{ inputs.skip-if-unchanged-against }}
+        STAGING_KEY_ID: ${{ inputs.staging-aws-access-key-id }}
+        STAGING_SECRET: ${{ inputs.staging-aws-secret-access-key }}
+        PRODUCTION_KEY_ID: ${{ inputs.production-aws-access-key-id }}
+        PRODUCTION_SECRET: ${{ inputs.production-aws-secret-access-key }}
+        AWS_REGION: ${{ inputs.aws-region }}
+        # So a session left by an earlier configure-aws-credentials step cannot
+        # pair with the keys set below.
+        AWS_SESSION_TOKEN: ""
+      run: |
+        # If this change doesn't touch either schema, it can't break a frontend.
+        if [ -n "$BASE" ]; then
+          # --depth=1 only on an already-shallow checkout: on a full clone it
+          # would cut off history for any later step in the job.
+          depth=""
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+            depth="--depth=1"
+          fi
+          git fetch --no-tags $depth origin "$BASE"
+          if git diff --quiet FETCH_HEAD HEAD -- "$CUSTOMER_SCHEMA" "$ADMIN_SCHEMA"; then
+            echo "Neither schema differs from $BASE. Nothing to check."
+            exit 0
+          fi
+        fi
+
+        cd "$RUNNER_TEMP"
+
+        for env in staging production; do
+          # Each bucket is only readable with its own environment's keys.
+          if [ "$env" = staging ]; then
+            export AWS_ACCESS_KEY_ID="$STAGING_KEY_ID" AWS_SECRET_ACCESS_KEY="$STAGING_SECRET"
+          else
+            export AWS_ACCESS_KEY_ID="$PRODUCTION_KEY_ID" AWS_SECRET_ACCESS_KEY="$PRODUCTION_SECRET"
+          fi
+
+          for app in customer-portal admin-portal; do
+            # Mirrors the SCHEMAS map in each frontend's codegen.ts.
+            schema="$GITHUB_WORKSPACE/$CUSTOMER_SCHEMA"
+            if [ "$app" = admin-portal ]; then
+              schema="$GITHUB_WORKSPACE/$ADMIN_SCHEMA"
+            fi
+
+            echo "::group::$env $app"
+            aws s3 cp --only-show-errors \
+              "s3://neralake-graphql-manifests-$env/manifests/$app/$GRAPH.json" manifest.json
+
+            # An empty manifest would check nothing and pass.
+            jq -e 'length > 0' manifest.json > /dev/null ||
+              { echo "::error::The $env $app manifest has no operations."; exit 1; }
+
+            # The manifest is a JSON map of hash -> operation; inspector reads .graphql.
+            # god i love jq
+            jq -r '.[]' manifest.json > operations.graphql
+
+            # Fails on any operation the schema rejects. Deprecated usage is only
+            # listed, because deprecating is the safe first step of a removal.
+            # --noStrictFragments: each operation carries its own copy of its fragments.
+            npx --yes \
+              --package=@graphql-inspector/cli@8.0.1 --package=graphql@16 \
+              -- graphql-inspector validate operations.graphql "$schema" --noStrictFragments
+            echo "::endgroup::"
+          done
+        done
+
+        echo "Every live operation validates against the $GRAPH schema."
