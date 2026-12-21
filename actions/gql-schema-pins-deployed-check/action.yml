@@ -1,0 +1,22 @@
+name: GQL Schema Pins Deployed Check
+description: Fails if a pinned @neralake/schema-* version is ahead of the version dist-tagged for the target environment. Assumes Node is set up and CLASSIC_GITHUB_TOKEN is in the environment.
+
+inputs:
+  environment:
+    description: 'staging (at build) or production (at promotion)'
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Check pinned schema versions are deployed
+      shell: bash
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+      run: |
+        for pkg in @neralake/schema-strategicplan @neralake/schema-user; do
+          pinned=$(node -p "require('./package.json').devDependencies['$pkg']")
+          deployed=$(npm view "$pkg@$ENVIRONMENT" version)
+          echo "$pkg: pinned $pinned, $ENVIRONMENT runs $deployed"
+          npx --yes semver@7.8.6 -r "<=$deployed" "$pinned" > /dev/null
+        done

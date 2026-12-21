@@ -85,6 +85,32 @@ that hook would see formatting noise in the diff.
 
 ---
 
+### `gql-schema-pins-deployed-check` — Pinned Schema Is Deployed
+
+Fails if a frontend pins a `@neralake/schema-*` version ahead of the version dist-tagged for
+the environment it is going to, i.e. it would query fields that environment does not serve.
+The backends' `make deploy` moves the `staging` and `production` tags.
+
+**Requires:** Node set up by the calling job, and `CLASSIC_GITHUB_TOKEN` in `env`. No `npm ci`.
+
+```yaml
+- uses: neralake/.github/actions/gql-schema-pins-deployed-check@main
+  with:
+    environment: staging    # production when promoting
+```
+
+If the backend hasn't reached that environment yet, re-run the job once it has.
+
+**Locally**, each frontend's `make check-schema-pins` runs a copy of the same lines. Change
+both together:
+
+```sh
+make check-schema-pins ENV=production      # customer-portal
+make check-schema-pins STAGE=production    # admin-portal
+```
+
+---
+
 ### `publish-graphql-manifests` — Publish Operation Manifests
 
 Uploads a frontend's persisted-operation manifests to its environment's manifest bucket, where
